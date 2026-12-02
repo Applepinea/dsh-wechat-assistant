@@ -1,0 +1,5 @@
+- insert:
+    - id: wechat-assistant
+      name: dsh-wechat-assistant
+      config:
+        configPath: ""

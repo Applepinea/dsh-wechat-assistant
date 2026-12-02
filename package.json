@@ -1,0 +1,78 @@
+{
+  "name": "dsh-wechat-assistant",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness 的微信数字分身：替主人对外沟通，拿不准的事通过文件传输助手等主人决定。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.14.0",
+    "dsh": ">=0.2.1-rc.4"
+  },
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "wechat",
+    "agent-wechat",
+    "digital-twin",
+    "assistant"
+  ],
+  "files": [
+    "index.mjs",
+    "lib/",
+    "examples/",
+    "locale/",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ],
+      "external": [
+        "react"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "test": "node --test",
+    "pack:tgz": "npm pack"
+  },
+  "author": "Applepinea (https://github.com/Applepinea)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Applepinea/dsh-wechat-assistant.git"
+  },
+  "homepage": "https://github.com/Applepinea/dsh-wechat-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/Applepinea/dsh-wechat-assistant/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "dataDir": "./data",
+  "wechat": {
+    "baseUrl": "http://127.0.0.1:6174/v1",
+    "token": "把 wx tokens create 的输出填在这里",
+    "accountId": "",
+    "timeoutMs": 20000,
+    "resumeEvents": true
+  },
+  "owner": {
+    "displayName": "你的名字",
+    "aliases": [],
+    "channels": [
+      "filehelper"
+    ],
+    "backupOwnerIds": []
+  },
+  "access": {
+    "privateMode": "allowlist",
+    "groupMode": "allowlist",
+    "allowIds": [],
+    "denyIds": []
+  },
+  "reply": {
+    "private": true,
+    "group": "off",
+    "debounceMs": 1800,
+    "contextMessages": 20,
+    "maxChars": 2000,
+    "splitByComma": true,
+    "avoidRepeat": true,
+    "humanDelayMs": [
+      600,
+      2200
+    ],
+    "maxQueuePerConversation": 10,
+    "concurrency": 2,
+    "idleMs": 1800000
+  },
+  "takeover": {
+    "enabled": true,
+    "resumeMode": "manual_only",
+    "cooldownMs": 1800000,
+    "abortInFlight": true,
+    "urgentNotifyThreshold": 3
+  },
+  "escalation": {
+    "shadowMode": true,
+    "alwaysAskTiers": [
+      "boss",
+      "vip_client"
+    ],
+    "riskKeywords": [
+      "报价",
+      "价格",
+      "合同",
+      "付款",
+      "转账",
+      "退款",
+      "赔偿"
+    ],
+    "deferBufferText": "",
+    "ticketTtlMs": 3600000,
+    "allowRevoke": false
+  },
+  "styleClone": {
+    "enabled": true,
+    "harvestFromManual": true,
+    "maxExemplars": 6
+  },
+  "outboundFilter": {
+    "enabled": true,
+    "blockOnMatch": true,
+    "customBlockPatterns": []
+  },
+  "memory": {
+    "enabled": true,
+    "halfLifeDays": 30,
+    "recallLimit": 4,
+    "factLimit": 6
+  },
+  "retentionDays": 30,
+  "rate": {
+    "globalGapMs": 1000,
+    "peerGapMs": 3000,
+    "maxPerMinute": 20
+  },
+  "persona": {
+    "externalRule": "",
+    "copilotRule": ""
+  }
+}
