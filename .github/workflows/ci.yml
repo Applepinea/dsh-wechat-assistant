@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 没有第三方运行时依赖；npm install 只为 npm 脚本本身，
+      # 加 --ignore-scripts 避免任何安装钩子执行。
+      - name: Install
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      # 静态检查：清单、入口导出、client bundle、语法、工具清单一致性。
+      - name: Check
+        run: npm run check
+
+      # 102 个用例，纯 Node 内置模块，不需要 DSH 宿主或网络。
+      - name: Test
+        run: npm test

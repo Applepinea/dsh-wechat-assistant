@@ -31,7 +31,8 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "scripts/"
   ],
   "dsh": {
     "bundle": {
@@ -60,7 +61,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "pack:tgz": "npm pack"
+    "pack:tgz": "npm pack",
+    "check": "node scripts/check.mjs"
   },
   "author": "Applepinea (https://github.com/Applepinea)",
   "repository": {
