@@ -88,5 +88,42 @@
   "persona": {
     "externalRule": "",
     "copilotRule": ""
+  },
+  "model": {
+    "provider": "",
+    "model": "",
+    "reasoningEffort": ""
+  },
+  "search": {
+    "enabled": true,
+    "apiKey": "",
+    "maxResults": 5
+  },
+  "weather": {
+    "enabled": false,
+    "apiHost": "api.map.qweather.com",
+    "apiKey": "",
+    "latitude": 39.9,
+    "longitude": 116.4,
+    "city": "北京",
+    "timeoutMs": 8000
+  },
+  "steam": {
+    "enabled": false,
+    "apiKey": "",
+    "cacheTtlMs": 60000,
+    "withGames": true
+  },
+  "memes": {
+    "enabled": true,
+    "autoCollect": false,
+    "requireApproval": true
+  },
+  "image": {
+    "enabled": false,
+    "provider": "doubao",
+    "model": "image-gen",
+    "timeoutMs": 120000,
+    "maxPerTurn": 3
   }
 }
