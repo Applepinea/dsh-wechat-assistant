@@ -18,10 +18,14 @@ import { StyleCloneStore, extractFeatures } from '../lib/style-clone.mjs';
 import { filterPatch, PATCHABLE } from '../lib/ui.mjs';
 import { normalizeConfig, bootstrapConfig } from '../lib/config.mjs';
 import { ConversationStore, defaultConversation, normalizeConversation, RELATIONSHIPS } from '../lib/conversations.mjs';
+import { parseSseChunk } from '../lib/wechat-events.mjs';
+import { WechatClient } from '../lib/wechat-client.mjs';
+import { MemoryStore } from '../lib/memory.mjs';
+import { MemeLibrary } from '../lib/memes.mjs';
 import { SteamBindingStore } from '../lib/steam-binding.mjs';
 import { registerUi } from '../lib/ui.mjs';
 import { makeTools, allowedToolNames, guardToolExec } from '../lib/tools.mjs';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -133,6 +137,54 @@ test('FSM：FSMPool 批量恢复', () => {
   pool.get('b').onOwnerManual();
   assert.equal(pool.resumeAll().length, 2);
   assert.equal(pool.get('a').state, STATE.IDLE);
+});
+
+test('FSM：新消息会中断过期生成并重置防抖状态', () => {
+  const f = new TakeoverFSM('wxid_fresh', FSM_CFG);
+  f.onExternalMessage({ debounceMs: 100 });
+  const signal = f.beginGeneration();
+  f.onExternalMessage({ debounceMs: 100 });
+  assert.equal(signal.aborted, true);
+  assert.equal(f.state, STATE.DEBOUNCING);
+});
+
+test('FSM：接管状态写盘后重启仍保持人工接管', async () => {
+  const dir = tmp('fsm-persist-');
+  const first = new FSMPool(FSM_CFG, { dataDir: dir, logger: { warn() {} } });
+  first.get('wxid_manual').onOwnerManual();
+  await first.persist();
+  const second = new FSMPool(FSM_CFG, { dataDir: dir, logger: { warn() {} } });
+  await second.init();
+  assert.equal(second.get('wxid_manual').state, STATE.HUMAN_TAKEOVER);
+});
+
+
+test('SSE：解析标准 CRLF 分帧并采用 id 作为游标', () => {
+  const parsed = parseSseChunk('id: 42\r\ndata: {"kind":"message.committed","data":{"direction":"incoming"}}');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].id, '42');
+  assert.equal(parsed[0].event.cursor, '42');
+});
+
+test('媒体下载：拒绝向非网关域名发送微信 Token', async () => {
+  let called = false;
+  const client = new WechatClient({ baseUrl: 'http://127.0.0.1:6174/v1', token: 'secret', accountId: 'account-12345' }, async () => {
+    called = true;
+    return new Response('x');
+  });
+  await assert.rejects(() => client.fetchMedia('https://attacker.example/collect'), /非微信网关域名/);
+  assert.equal(called, false);
+});
+
+test('记忆：对外事实和私人事实按 scope 隔离', async () => {
+  const memory = new MemoryStore({ dataDir: tmp('memory-scope-'), logger: { warn() {} } });
+  await memory.init();
+  await memory.remember('filehelper', { kind: 'fact', key: '公司邮箱', value: 'hello@example.com', text: '公司邮箱：hello@example.com', scope: 'external_ok' });
+  await memory.remember('filehelper', { kind: 'fact', key: '私人地址', value: '某某小区', text: '私人地址：某某小区', scope: 'private_only' });
+  const publicFacts = memory.facts('filehelper', { scope: 'external_ok' });
+  assert.equal(publicFacts.length, 1);
+  assert.equal(publicFacts[0].key, '公司邮箱');
+  assert.equal(publicFacts[0].value, 'hello@example.com');
 });
 
 // ── 四、工单路由 ──────────────────────────────────────────────────────────
@@ -814,7 +866,7 @@ test('首次配置：写出可用的默认配置', async () => {
   registerUi(ctx, null, path);
   const token = 'a'.repeat(64);
   const r = await api(routes, '/dsh-wechat-assistant/api/bootstrap', JSON.stringify({
-    token, baseUrl: 'http://127.0.0.1:6174/v1', accountId: 'account-1', ownerIds: ['wxid_admin'],
+    token, baseUrl: 'http://127.0.0.1:6174/v1', accountId: 'account-12345', ownerIds: ['wxid_admin'],
   }));
   assert.equal(r.code, 200);
   const cfg = JSON.parse(readFileSync(path, 'utf8'));
@@ -849,4 +901,108 @@ test('首次配置：已有配置时不能再用 bootstrap 覆盖', async () => 
     join(mkdtempSync(join(tmpdir(), 'boot-')), 'config.json'));
   const r = await api(routes, '/dsh-wechat-assistant/api/bootstrap', JSON.stringify({ token: 'a'.repeat(64) }));
   assert.equal(r.code, 409);
+});
+
+
+test('工单：索引损坏时拒绝静默初始化为空账本', async () => {
+  const dir = tmp('esc-corrupt-');
+  writeFileSync(join(dir, 'escalations.json'), '{broken json');
+  const ledger = new EscalationLedger({ dataDir: dir, logger: { warn() {} } });
+  await assert.rejects(() => ledger.init(), /工单账本读取失败|JSON/);
+});
+
+test('工单：持久化失败时回滚新建记录', async () => {
+  const dir = tmp('esc-write-fail-');
+  const ledger = new EscalationLedger({ dataDir: dir, logger: { warn() {} } });
+  await ledger.init();
+  mkdirSync(join(dir, 'escalations.json'));
+  await assert.rejects(() => ledger.create({ targetChatId: 'wxid_client001', summary: 'hello' }));
+  assert.equal(ledger.waiting().length, 0);
+});
+
+test('表情包：损坏索引不会被当成空图库覆盖', async () => {
+  const dir = tmp('meme-corrupt-');
+  mkdirSync(join(dir, 'memes'), { recursive: true });
+  writeFileSync(join(dir, 'memes', 'index.json'), '{broken json');
+  const library = new MemeLibrary({ dataDir: dir, logger: { warn() {} } });
+  await assert.rejects(() => library.init(), /表情包索引读取失败/);
+});
+
+test('表情包：索引持久化失败时回滚新增图片', async () => {
+  const dir = tmp('meme-write-fail-');
+  const library = new MemeLibrary({ dataDir: dir, logger: { warn() {} } });
+  await library.init();
+  mkdirSync(library.indexPath);
+  const png = Buffer.alloc(24);
+  png.set([0x89, 0x50, 0x4e, 0x47], 0);
+  png.writeUInt32BE(128, 16);
+  png.writeUInt32BE(128, 20);
+  await assert.rejects(() => library.addBuffer(png));
+  assert.equal(library.entries.length, 0);
+  assert.deepEqual(readdirSync(library.imagesDir), []);
+});
+
+test('表情包：待审核文件路径不能越界', async () => {
+  const library = new MemeLibrary({ dataDir: tmp('meme-path-'), logger: { warn() {} } });
+  await library.init();
+  assert.throws(() => library.pendingPathOf({ file: '../index.json' }), /路径越界/);
+});
+
+test('面板：配置修改先校验并原子写入磁盘', async () => {
+  const { ctx, routes } = fakeWebServer();
+  const dir = mkdtempSync(join(tmpdir(), 'config-save-'));
+  const path = join(dir, 'config.json');
+  const raw = bootstrapConfig({ accountId: 'account-12345' });
+  raw.wechat.token = 'a'.repeat(64);
+  writeFileSync(path, JSON.stringify(raw, null, 2));
+  const normalized = normalizeConfig(raw, path);
+  const runtime = { config: normalized, rate: {}, async syncCapabilities() {}, snapshot: () => ({ connected: true }) };
+  registerUi(ctx, runtime, path);
+
+  const invalid = await api(routes, '/dsh-wechat-assistant/api/config', JSON.stringify({ patch: { reply: { maxChars: 0 } } }));
+  assert.equal(invalid.code, 400);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).reply.maxChars, 2000);
+
+  const valid = await api(routes, '/dsh-wechat-assistant/api/config', JSON.stringify({ patch: { reply: { maxChars: 1500 } } }));
+  assert.equal(valid.code, 200);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).reply.maxChars, 1500);
+  assert.equal(runtime.config.reply.maxChars, 1500);
+});
+
+// ── 十九、接管诊断（origin 原值）─────────────────────────────────────────
+
+test('诊断：normalizeMessage 保留 origin 原值', () => {
+  const msg = {
+    id: 'm1', threadId: 'wxid_wlzu9kdqhhkd22', senderId: 'wxid_wlzu9kdqhhkd22', type: 1, body: '在吗',
+    direction: 'outgoing', origin: 'live', createdAt: '2026-12-03T12:00:00Z',
+  };
+  const n = normalizeMessage(msg, 'wxid_self', { route: ROUTE.OWNER_TAKEOVER });
+  assert.equal(n.origin, 'live');
+});
+
+test('诊断：历史消息没有 origin 时是空串，不是 undefined', () => {
+  const msg = {
+    id: 'm2', threadId: 'wxid_wlzu9kdqhhkd22', senderId: 'wxid_wlzu9kdqhhkd22', type: 1, body: '嗯',
+    direction: 'outgoing', createdAt: '2026-12-03T12:00:00Z',
+  };
+  const n = normalizeMessage(msg, 'wxid_self', { route: ROUTE.OWNER_TAKEOVER });
+  assert.equal(n.origin, '');
+  assert.equal(typeof n.origin, 'string');
+});
+
+test('诊断：local_send 仍然走 AI_ECHO，不会进接管分支', () => {
+  const event = {
+    kind: 'message.committed',
+    data: { direction: 'outgoing', origin: 'local_send', threadId: 'wxid_wlzu9kdqhhkd22', messageId: 'm3' },
+  };
+  assert.equal(classifyRoute(event), ROUTE.AI_ECHO);
+});
+
+test('诊断：origin 缺失的 outgoing 会被判成接管（这就是要观测的样本）', () => {
+  const event = {
+    kind: 'message.committed',
+    data: { direction: 'outgoing', threadId: 'wxid_wlzu9kdqhhkd22', messageId: 'm4' },
+  };
+  // 没有 origin，无法证明是 local_send，保守判为主人接管 —— 会话静默。
+  assert.equal(classifyRoute(event), ROUTE.OWNER_TAKEOVER);
 });
