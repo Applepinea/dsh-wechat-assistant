@@ -40,10 +40,18 @@ jobs:
       - name: Pack
         run: npm pack
 
-      - name: Upload tgz to release
+      # gh release upload 只往「已存在」的 Release 挂资产，不会创建。
+      # 之前少了这一步，打 tag 后一直报 "release not found"。
+      # 用 --clobber 保证重复打 tag / 重跑时幂等。
+      - name: Publish release with tgz
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           TGZ=$(ls *.tgz)
-          gh release upload "$TAG" "$TGZ" --repo "${{ github.repository }}" --clobber
+          gh release create "$TAG" "$TGZ" \
+            --repo "${{ github.repository }}" \
+            --title "$TAG" \
+            --notes-file CHANGELOG.md \
+            --prerelease \
+            --clobber
