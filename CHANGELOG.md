@@ -1,5 +1,380 @@
 # 更新日志
 
+## 0.1.19
+
+修「点预设按钮后输入框数字不跟着变」。
+
+### 修复
+
+- `rowNumber` 的输入框是非受控的（`defaultValue`），输入过程中不回写、不提交——
+  这是刻意的，用 `value` 会让每敲一个字符都重渲染，输入 1800 时中间值
+  1、18、180 都会被写进配置。
+
+  但非受控的副作用是：外部改了值（点预设按钮）输入框不跟着变。
+  现在给 input 一个随 `value` 变化的 `key`：值一变就重建这个 input，
+  显示跟着更新，同时保住输入过程不回写。
+
+  这个修复是通用的——所有 `rowNumber` 都受益，不只是回复节奏那一项。
+
+---
+
+## 0.1.18
+
+「多久回一次」终于能在面板上按秒调了。
+
+### 修复
+
+- **防抖窗口从毫秒改成秒，上限 60 秒 → 600 秒**。原来面板输入框是
+  `0–60000 毫秒`，想设「一分钟回一次」得填 60000，而且上限只有 1 分钟。
+  现在填 `60` 就是 60 秒，上限 600 秒。
+- **加了常用预设按钮**：立刻 / 2 秒 / 10 秒 / 30 秒 / 1 分钟 / 5 分钟，点一下直接填。
+- 卡片标题从「回复行为」改成「回复节奏」，并说明「期间对方连发的几句会合并成一轮」。
+
+### 澄清两个时间尺度
+
+这两个是不同的东西，之前容易混：
+
+| | 作用 | 默认 |
+| --- | --- | --- |
+| **回复节奏**（`reply.debounceMs`） | 收到消息后**攒多久再回**。决定「秒回」还是「一分钟回一次」 | 2 秒 |
+| **消息兜底**（`poll.intervalMs`） | 事件流漏消息时**多久去补一次**。和回复快慢无关 | 1 分钟 |
+
+你说的「一发消息就立刻回」是前者。之前它只有 1.8 秒，所以感觉像秒回。
+
+---
+
+## 0.1.17
+
+面板补上「消息兜底」卡片 —— 之前轮询在后台跑，但间隔调不了。
+
+### 新增
+
+- **面板「消息兜底」卡片**（在「回复行为」下面）：
+
+  | 设置 | 说明 |
+  | --- | --- |
+  | 开启兜底轮询 | 关掉就只能靠事件流，漏了不会补 |
+  | 检查间隔（分钟） | 默认 1，范围 1–60 |
+  | 每次查几条 | 默认 10，范围 1–50 |
+  | 超时只归档（分钟） | 默认 5，补到更旧的消息只存档不回复 |
+
+- **卡片里直接显示运行状态**：已运行几轮、上次检查时间、覆盖几个会话、
+  上次补到几条。不用去翻日志就能确认兜底有没有真的在跑。
+
+- 改完保存即生效：`syncCapabilities()` 会重挂定时器，不用重载插件。
+
+---
+
+## 0.1.16
+
+分条发送真正落实 —— 之前提示词里根本没要求模型分行。
+
+### 修复
+
+- **提示词加「怎么发」段**。人类发微信是一条一个意思、频繁换行；模型默认写成
+  一整段书面语。早先只靠事后按逗号切，切出来的碎片既不像人说话，也会把
+  「在呢，刚忙完」切成两条。
+
+  现在直接要求模型：每一句单独一行、最多 3 条、不要书面连接词、不要列清单。
+  下游只负责按行发。
+
+- **`#split` 重写**，对齐 dsh-qq-access 的实测结论：
+
+  - 代码块（``` / ~~~）和行内代码（`a,b`）不切 —— 切开就是一段坏代码
+  - 千分位数字里的逗号不切（`1,234` 保持完整）
+  - 超过 8 段时**合并进最后一条而不是丢弃** —— 早先 slice(0,8) 之后第 9 段起
+    全部消失，用户只收到前 8 句还以为是模型没说完
+  - 单段超长截断并加省略号
+
+### 轮询
+
+- 已确认在运行：`poll.runs` 每分钟 +1，覆盖 31 个会话，补漏不回复。
+
+---
+
+## 0.1.15
+
+修「模型没被调用」—— `createUserMessage` 的 content 传错了类型。
+
+### 修复
+
+- **`content` 必须是数组，不是字符串**。宿主 `createUserMessage` 的签名是
+  `content: ContentPart[]`，正确写法：
+
+  ```js
+  createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+  ```
+
+  早先传的是裸字符串，消息没能进会话 —— session 里只有
+  `turn/start`、`turn/end`，**没有 `user/message`**，模型压根没被调用，
+  所以 0.2 秒就「跑完了」且没有任何 assistant 输出。
+
+### 诊断
+
+- 空回复时记录 `turn/end` 的 `reason` 和每个事件的 data 键名。
+  这次就是靠 `events=[agent/inbox/spliced, turn/start, agent/inbox/spliced, turn/end]`
+  ——中间缺 `user/message`——定位到 content 类型的。
+
+---
+
+## 0.1.14
+
+修「模型明明回了却判成空回复」—— 读 session 事件的方法用错了。
+
+### 修复
+
+- **改用 `session.snapshotEvents()`**。宿主 Session 的真实 API（从 asar 的类型声明读出）：
+
+  ```ts
+  eventAt(seq): SessionEvent | undefined;
+  snapshotEvents(fromSeq = 0, toSeqExclusive = this.seq): readonly SessionEvent[];
+  ownEvents(): readonly SessionEvent[];
+  readonly seq: SessionLogOffset;
+  ```
+
+  早先只试了 `session.events`（不存在）和 `eventAt(i)`（`seq` 是 SessionLogOffset
+  不是从 0 连续的下标），于是永远拿到空数组 —— 模型其实回了，但提取不到文本，
+  上层判成「模型没有返回内容」。
+
+  现在按 `snapshotEvents` → `ownEvents` → `session.events` → `eventAt` 的顺序兜底。
+
+- **`before` 改用事件总数**，不再用 `Number.isInteger(session.seq)` ——
+  `seq` 不是数字，那个判断恒为 false，导致每次都从 0 开始读、读错区间。
+
+---
+
+## 0.1.13
+
+### 诊断
+
+- **空回复时记录这一回合的事件类型**。「0.2 秒返回空」有两种完全不同的原因：
+  agent 没有模型（`followup()` 静默不产出任何事件），或者模型回了但事件结构
+  不是我们预期的那几种。现在会把 `session.seq`、事件类型列表、`agentOptions`
+  写进 debug.log，一眼能分清。
+- 没在面板里配模型时，用宿主当前选中的模型兜底
+  （`ctx.agentDefaultModel.currentSelection()`）—— 不传 provider/model 建的
+  agent 在某些宿主版本上没有模型。
+
+---
+
+## 0.1.12
+
+修 `cannot get required service "agents" in inactive context`。
+
+### 修复
+
+- **在 `start()` 里就把 `agents` 服务抓成引用**。宿主的 `ctx` 是 fiber 作用域的：
+  `ctx.agents` 只在插件 fiber 处于 active 状态时取得到，否则抛
+  `cannot get required service "agents" in inactive context`。
+  而消息处理、定时器回调都跑在 `start()` 之后很久，那时上下文可能已经失效。
+
+  现在启动时取一份引用存进 `this.agents`，之后一律用它，不再碰 `ctx`。
+  取不到时写进 `bootError`，面板能直接看到。
+
+---
+
+## 0.1.11
+
+补上轮询兜底 —— 按 dsh-qq-access 的设计搬过来。
+
+### 新增
+
+- **每分钟轮询一次，补事件流漏掉的消息**。SSE 事件流是「至少一次」投递，
+  但进程重启、游标过期重置（410）、推送通道抖动都可能让消息只在 daemon
+  数据库里、没进事件流。轮询是最后一道网。
+
+  配置：
+
+  ```json
+  "poll": { "enabled": true, "intervalMs": 60000, "count": 10, "silentAfterMs": 300000 }
+  ```
+
+- **补漏不回复**。超过 `silentAfterMs`（默认 5 分钟）的消息只归档、不回复 ——
+  回一条十分钟前的消息比漏掉更糟。这是 dsh-qq-access 的实测结论，照搬。
+- 去重靠 `store.append()` 内部的 messageId 回查，所以「推送 + 轮询」同时命中是安全的。
+- `syncCapabilities()` 会重挂定时器，改间隔不用重载插件。
+- `/state` 增加 `poll` 字段（runs / lastPollAt / lastTargets / lastAppended），
+  能看出轮询有没有在跑、补到几条。
+
+### 说明
+
+- 轮询只查「已归档的会话 + daemon 最近 30 个会话」，不对全部会话做 N 次历史请求。
+- 间隔有 15 秒下限，防止把 daemon 打满。
+
+---
+
+## 0.1.10
+
+修 `agent.run is not a function` —— agent API 用错了。
+
+### 修复
+
+- **`agents.create()` 返回的是 handle，不是 agent**。原代码把它当 agent 用
+  （`agent.run({ system, messages })`），宿主根本没有这个方法，于是所有生成路径
+  都抛 `TypeError: agent.run is not a function`。
+
+  正确用法（照 dsh-wechat-access 的实测写法）：
+
+  ```js
+  const handle = await ctx.agents.create({ sessionId, meta, setup });
+  handle.agent.followup(createUserMessage({ content, source: { kind: 'user' } }));
+  await handle.agent.whenIdle();
+  // 从 handle.agent.session 里读 assistant/message 事件
+  await handle.dispose();
+  ```
+
+  现在 `#getAgent` 缓存的是 handle，生成走 followup + whenIdle，
+  文本从 session 事件里提取。加了 90 秒硬超时，超时会 cancel 这一回合。
+
+- **剥掉宿主默认系统提示**。`setup` 里清空 identity/persona/system 等宿主注入段，
+  并抑制 runtime context —— 否则模型会带上「你是一个乐于助人的助手」的口吻，
+  对外就露馅了。分身必须只按我们的 system prompt 说话。
+
+---
+
+## 0.1.9
+
+修 `SessionAlreadyExistsError` —— 这是 `#测试` 报「生成失败」的直接原因。
+
+### 修复
+
+- **`agents.create` 少传 sessionId**。原代码只给 `name`，宿主于是自行按
+  `session-1`、`session-2` 递增分配，撞进宿主自己的会话命名空间：
+  建第二个 agent 时抛 `SessionAlreadyExistsError: session "session-1" already exists`。
+
+  后果不只是 `#测试` 失败——任何需要新建 agent 的路径都会挂，
+  而 `#getAgent` 把这个错误 catch 掉返回 null，上层只看到「模型没有返回内容」，
+  真正的堆栈藏在 debug.log 里。
+
+  现在每次 create 都带唯一 `sessionId`（`wechat-assistant-<会话>-<时间>-<随机>`）；
+  复用仍然靠 `#agents` 缓存，缓存命中不会重复创建。
+
+  之所以不用固定 sessionId：DSH 重启后那个 id 还留在持久化里，第一次 create 就会撞。
+
+---
+
+## 0.1.8
+
+### 修复
+
+- **`#测试` 失败时说不出原因**。「测试生成失败」这句话本身没有信息量：
+  现在会把完整堆栈写进 `debug.log`，并把可读原因回给主人。
+- 模型返回空内容时，区分「agent 压根没建出来」和「模型返回了空串」——
+  前者说明宿主没提供 `agents.create`，提示重载插件而不是让用户以为模型坏了。
+
+---
+
+## 0.1.7
+
+### 新增：聊天测试模式
+
+在文件传输助手里：
+
+```
+#测试 你们这个多少钱
+#测试 张总 你们这个多少钱
+```
+
+第一条用默认的「测试联系人」；第二条借用「张总」这个会话的关系档位、
+专属语气与备注。
+
+走的是**和真实外部消息完全相同的链路**：同一个 system prompt、同一份风格语料、
+同一套每会话设置、同样的出站熔断与分段。唯一区别是结果发回给你、不发给任何人。
+
+所以它测出来的就是「真发出去时会怎么说」，包括：
+
+- 会不会被出站熔断拦下（会明确标出拦在哪一条规则）
+- 会被拆成几条发
+- 借用某人设置时的实际语气
+
+`#状态` 现在也会列出这几条指令。
+
+### 说明
+
+- 测试消息只借用设置，不写入那个会话的任何状态（不建工单、不改 FSM、不采集语料）。
+- 用插件自己的 API 发 `#测试` 不会生效——那条会被 `origin=local_send` 判成
+  自身回显（防自循环），必须在手机上手发。
+
+---
+
+## 0.1.6
+
+修「事件流永久卡死」——这是「发什么都没反应」的最终根因。
+
+### 修复
+
+- **过期游标不再无限重试**。daemon 对超出保留窗口的游标返回
+  `410 Gone {"code":"event_cursor_expired"}`，而旧代码把它当成普通网络错误，
+  拿同一个死游标反复重连。实测游标卡在 17059（两天前），daemon 已推进到 34675，
+  于是 6 次重连 6 次错误、`received` 恒为 0、一条消息都收不到，且没有明显报错。
+
+  现在遇到 410 会：丢弃旧游标 → 立即取最新游标 → 记一条 warn 说明这段时间的
+  消息不会回放 → 继续消费。
+
+### 诊断
+
+- `snapshot()` 增加 `events`（游标 / received / dispatched / errors / reconnects /
+  cursorExpired）与 `eventsError`，事件流启动失败也会写进 `bootError`。
+
+---
+
+## 0.1.5
+
+### 新增诊断
+
+- `/state` 暴露事件流状态（`events.cursor` / `received` / `dispatched` / `errors` / `reconnects`）与 `eventsError`。
+  此前「消息收不到」时只能看到 `connected: true` 和全 0 的统计，无法区分事件流是卡住、没启动、还是回查失败。
+- 事件流启动失败不再被静默吞掉：记入 `bootError` 并写 debug.log。
+
+---
+
+## 0.1.4
+
+修一个让「事件流永久卡死」的 bug——这是「发什么都收不到」的真正根因。
+
+### 修复
+
+- **单条消息回查用了错误路径**。`WechatClient.message()` 请求的是
+  `/accounts/{acc}/threads/{threadId}/messages/{messageId}`，daemon 对此一律返回 **404**。
+  正确路径是 `/accounts/{acc}/messages/{messageId}`（不带 threadId）。
+
+  后果是一连串的：事件流收到 `message.committed` → 回查正文 404 抛错 →
+  游标不提交 → 断线重连又从旧游标重放 → 再次 404。整个事件流卡死在
+  启动那一刻的游标上（实测停在 17059，而 daemon 已推进到 34642），
+  此后所有消息都收不到，且没有任何报错提示。
+
+  现在改用正确路径，回查成功、游标正常推进。
+
+- **面板保存后界面不刷新**。`load()` 的表单回填带 `loadedOnce` 守卫，
+  保存成功后再调 `load()` 时守卫已置位，表单一直显示保存前的旧值——
+  看起来像「保存不生效」，而磁盘其实已经写对了。现在保存成功后重置守卫。
+
+---
+
+## 0.1.3
+
+### 修复
+
+- **面板保存后界面不刷新**。`load()` 的表单回填带 `loadedOnce` 守卫（只填一次，避免覆盖正在输入的内容），保存成功后再调 `load()` 时守卫已置位，于是表单一直显示保存前的旧值——用户看到的就是「保存不生效」，而磁盘其实已经写对了。现在保存成功后重置该守卫，强制用服务端值覆盖一遍。
+
+  影响：模型选择、以及所有走「保存设置」的字段，之前都会出现「改完点保存、界面弹回原样」的观感问题。
+
+---
+
+## 0.1.2
+
+修一个让「主人指令」完全失效的 bug。
+
+### 修复
+
+- **主人发到文件传输助手的指令永远收不到**。`wechat-events.mjs` 的消息分发只放行 `direction === 'incoming'` 的事件，而主人用自己的号发消息（包括 `#状态`、`#恢复`、`#暂停`）永远是 `outgoing`，于是在进入路由判定之前就被丢掉了——统计全 0、`#状态` 发了没反应、也不报任何错。
+
+  现在 incoming 与 outgoing 都放行。自己发出的回显仍由 `classifyRoute` 按 `origin === 'local_send'` 兜住并归为 `AI_ECHO`，不会自循环。
+
+  影响面：在此之前，通过微信指挥分身的全部能力都不可用，只有面板可用。
+
+---
+
 ## 0.1.1
 
 修复上一版三个真实缺陷，并把接管诊断补上。

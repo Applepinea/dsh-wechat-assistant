@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-assistant",
-  "version": "0.1.1",
+  "version": "0.1.19",
   "description": "DeepSeek Harness 的微信数字分身：替主人对外沟通，拿不准的事通过文件传输助手等主人决定。",
   "type": "module",
   "main": "./index.mjs",

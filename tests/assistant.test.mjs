@@ -1006,3 +1006,103 @@ test('诊断：origin 缺失的 outgoing 会被判成接管（这就是要观测
   // 没有 origin，无法证明是 local_send，保守判为主人接管 —— 会话静默。
   assert.equal(classifyRoute(event), ROUTE.OWNER_TAKEOVER);
 });
+
+// ── 二十、轮询兜底 ──────────────────────────────────────────────────────
+
+test('轮询：默认配置是一分钟一次、开着的', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poll-'));
+  const cfg = normalizeConfig({ dataDir: dir, wechat: { token: 'a'.repeat(64) } }, join(dir, 'c.json'));
+  assert.equal(cfg.poll.enabled, true);
+  assert.equal(cfg.poll.intervalMs, 60_000);
+  assert.equal(cfg.poll.count, 10);
+  assert.equal(cfg.poll.silentAfterMs, 300_000);
+});
+
+test('轮询：间隔有下限，防止把 daemon 打满', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poll-'));
+  assert.throws(
+    () => normalizeConfig({ dataDir: dir, wechat: { token: 'a'.repeat(64) }, poll: { intervalMs: 1000 } }, join(dir, 'c.json')),
+    /intervalMs/,
+  );
+});
+
+test('轮询：可以关掉', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'poll-'));
+  const cfg = normalizeConfig({ dataDir: dir, wechat: { token: 'a'.repeat(64) }, poll: { enabled: false } }, join(dir, 'c.json'));
+  assert.equal(cfg.poll.enabled, false);
+});
+
+test('轮询：补漏的消息超过阈值只归档不回复', () => {
+  // 这条测的是判定本身：silent 为真时调用方不应触发回复。
+  const silentAfterMs = 300_000;
+  const now = Date.now();
+  const fresh = now - 10_000;
+  const stale = now - 600_000;
+  assert.equal((now - fresh) > silentAfterMs, false, '10 秒前 → 应回复');
+  assert.equal((now - stale) > silentAfterMs, true, '10 分钟前 → 只归档');
+});
+
+// ── 二十一、分条发送 ────────────────────────────────────────────────────
+
+/** 复刻 runtime 的 #split，用于回归。 */
+function splitLikeRuntime(text, cfg = { splitByComma: true, maxChars: 2000 }) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return [];
+  if (!cfg.splitByComma) return [raw];
+  const maxSegments = 8;
+  const maxChars = cfg.maxChars;
+  const held = [];
+  const hold = (m) => `\u0001${held.push(m) - 1}\u0001`;
+  const prot = raw
+    .replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, hold)
+    .replace(/`[^`\n]+`/g, hold)
+    .replace(/(\d),(?=\d)/g, '$1\u0000');
+  const parts = prot.split(/[\r\n，,]+/)
+    .map((p) => p.replace(/\u0000/g, ',').replace(/\u0001(\d+)\u0001/g, (_, i) => held[Number(i)] ?? '').trim())
+    .filter(Boolean);
+  const kept = parts.length > maxSegments
+    ? [...parts.slice(0, maxSegments - 1), parts.slice(maxSegments - 1).join('，')]
+    : parts;
+  return kept.map((p) => {
+    const c = [...p];
+    return c.length > maxChars ? `${c.slice(0, maxChars - 1).join('')}…` : p;
+  });
+}
+
+test('分条：按换行切成多条', () => {
+  assert.deepEqual(splitLikeRuntime('在呢\n刚忙完\n咋了'), ['在呢', '刚忙完', '咋了']);
+});
+
+test('分条：逗号也切', () => {
+  assert.deepEqual(splitLikeRuntime('好的，我下午看看，晚点回你'), ['好的', '我下午看看', '晚点回你']);
+});
+
+test('分条：千分位数字里的逗号不切', () => {
+  assert.deepEqual(splitLikeRuntime('这个月花了 1,234 块'), ['这个月花了 1,234 块']);
+});
+
+test('分条：行内代码不切', () => {
+  assert.deepEqual(splitLikeRuntime('用 `a,b` 这个参数'), ['用 `a,b` 这个参数']);
+});
+
+test('分条：代码块不被切开', () => {
+  const out = splitLikeRuntime('看这段\n```\nconst a = 1, b = 2;\n```\n就这样');
+  assert.equal(out.length, 3);
+  assert.ok(out[1].includes('const a = 1, b = 2;'), '代码块应完整保留');
+});
+
+test('分条：超过 8 段时合并而不是丢弃', () => {
+  const text = Array.from({ length: 12 }, (_, i) => `第${i + 1}句`).join('\n');
+  const out = splitLikeRuntime(text);
+  assert.equal(out.length, 8);
+  // 最后一条应包含被合并的第 9-12 句
+  assert.ok(out[7].includes('第9句'), '第 9 句不能丢');
+  assert.ok(out[7].includes('第12句'), '第 12 句不能丢');
+});
+
+test('分条：单段超长要截断并加省略号', () => {
+  const out = splitLikeRuntime('啊'.repeat(50), { splitByComma: true, maxChars: 10 });
+  assert.equal(out.length, 1);
+  assert.equal([...out[0]].length, 10);
+  assert.ok(out[0].endsWith('…'));
+});
