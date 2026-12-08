@@ -82,8 +82,8 @@ export async function apply(ctx, config = {}) {
     // 一句话：ctx.tools.guard 是全局的，只判本插件的工具，其余一律放行。
     disposers.push(ctx.tools.guard((exec) => guardToolExec(exec, {
       definitions: runtime.toolDefinitions,
-      ownerChannels: resolved.owner.channels,
-      backupOwnerIds: resolved.owner.backupOwnerIds,
+      ownerChannels: runtime.config.owner.channels,
+      backupOwnerIds: runtime.config.owner.backupOwnerIds,
     })));
 
     await runtime.start();
